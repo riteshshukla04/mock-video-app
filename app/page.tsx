@@ -6,7 +6,7 @@ import { mockupsDefs } from "@/lib/constants/mockups";
 import { aspectRatios } from "@/lib/constants/sizes";
 import useMediabunny, { Background } from "@/lib/hooks/useMediabunny";
 import { cn } from "@/lib/utils";
-import { smartTrim } from "@/lib/utils/utils";
+import { formatTimer, parseTimer, smartTrim } from "@/lib/utils/utils";
 import { Popover, PopoverTrigger, PopoverContent } from "@radix-ui/react-popover";
 import clsx from "clsx";
 import Image from "next/image";
@@ -36,6 +36,11 @@ export default function Home() {
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const [activeDragIdx, setActiveDragIdx] = useState<number | null>(null);
 
+  const [timerEnabled, setTimerEnabled] = useState(false);
+  const [stopTimes, setStopTimes] = useState<number[]>([0]);
+  const [stopTimeInputs, setStopTimeInputs] = useState<string[]>([""]);
+  const [displayTimes, setDisplayTimes] = useState<number[]>([0]);
+
   const [bgTab, setBgTab] = useState<BgTab>("color");
   const [solidColor, setSolidColor] = useState<string>(colors[0]);
   const [gradient, setGradient] = useState({ from: "#a5f3fc", to: "#f5d0fe", angle: 135 });
@@ -54,6 +59,16 @@ export default function Home() {
     setVideoFiles((prev) => {
       const next = prev.slice(0, deviceCount);
       while (next.length < deviceCount) next.push(null);
+      return next;
+    });
+    setStopTimes((prev) => {
+      const next = prev.slice(0, deviceCount);
+      while (next.length < deviceCount) next.push(0);
+      return next;
+    });
+    setStopTimeInputs((prev) => {
+      const next = prev.slice(0, deviceCount);
+      while (next.length < deviceCount) next.push("");
       return next;
     });
   }, [deviceCount]);
@@ -94,6 +109,32 @@ export default function Home() {
       if (transpilingFinished) v.play().catch(() => {});
     });
   }, [transpilingStarted, transpilingFinished]);
+
+  useEffect(() => {
+    if (!timerEnabled) return;
+    let rafId = 0;
+    const tick = () => {
+      const vids = videoRefs.current.slice(0, deviceCount);
+      let sharedT = 0;
+      let maxDur = 0;
+      for (const v of vids) {
+        if (!v) continue;
+        const d = isFinite(v.duration) ? v.duration : 0;
+        if (d > maxDur) {
+          maxDur = d;
+          sharedT = v.currentTime;
+        }
+      }
+      const times = Array.from({ length: deviceCount }, (_, i) => {
+        const stop = stopTimes[i] ?? 0;
+        return stop > 0 ? Math.min(sharedT, stop) : sharedT;
+      });
+      setDisplayTimes(times);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [timerEnabled, stopTimes, deviceCount]);
 
   const setVideoAt = useCallback((idx: number, file: File | null) => {
     setVideoFiles((prev) => {
@@ -141,6 +182,7 @@ export default function Home() {
       verticalOffset,
       frameRate: selectedFramerate,
       loopShorter,
+      timer: timerEnabled ? { enabled: true, stopTimes } : undefined,
     });
   };
 
@@ -154,6 +196,9 @@ export default function Home() {
     setVerticalOffset(0);
     setSelectedMockup(mockupsDefs[0]);
     setSelectedAspectRatio(aspectRatios[0]);
+    setTimerEnabled(false);
+    setStopTimes(Array(deviceCount).fill(0));
+    setStopTimeInputs(Array(deviceCount).fill(""));
     reset();
   };
 
@@ -291,6 +336,14 @@ export default function Home() {
                         />
                       </label>
                     </div>
+                    {timerEnabled && (
+                      <div
+                        className="absolute left-1/2 -translate-x-1/2 font-mono font-semibold text-black/80 whitespace-nowrap tabular-nums pointer-events-none"
+                        style={{ top: "100%", marginTop: "0.4em", fontSize: "clamp(10px, 1.6vh, 18px)" }}
+                      >
+                        {formatTimer(displayTimes[idx] ?? 0)}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -500,6 +553,70 @@ export default function Home() {
                       </button>
                     </div>
                   </div>
+
+                  <hr className="my-1.5 border-none" />
+                  <label className="font-normal mb-1 text-black/80 text-xs flex items-center justify-between">
+                    <span>Timer</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={timerEnabled}
+                      onClick={() => setTimerEnabled((t) => !t)}
+                      className={clsx(
+                        "relative w-7 h-4 rounded-full cursor-pointer transition-colors",
+                        timerEnabled ? "bg-black/70" : "bg-black/20",
+                      )}
+                    >
+                      <span
+                        className={clsx(
+                          "absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all",
+                          timerEnabled ? "left-3.5" : "left-0.5",
+                        )}
+                      />
+                    </button>
+                  </label>
+                  {timerEnabled && (
+                    <div className="flex flex-col gap-1.5 mb-1">
+                      {Array.from({ length: deviceCount }).map((_, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="text-[10px] text-black/60 w-16 flex-shrink-0">
+                            {deviceCount > 1 ? `Device ${idx + 1}` : "Stop at"}
+                          </span>
+                          <input
+                            type="text"
+                            placeholder="00:00:000 or 5"
+                            value={stopTimeInputs[idx] ?? ""}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              const sec = parseTimer(v);
+                              setStopTimeInputs((prev) => {
+                                const next = [...prev];
+                                next[idx] = v;
+                                return next;
+                              });
+                              setStopTimes((prev) => {
+                                const next = [...prev];
+                                next[idx] = sec;
+                                return next;
+                              });
+                            }}
+                            onBlur={() => {
+                              const raw = stopTimeInputs[idx] ?? "";
+                              if (!raw.trim()) return;
+                              const sec = parseTimer(raw);
+                              setStopTimeInputs((prev) => {
+                                const next = [...prev];
+                                next[idx] = formatTimer(sec);
+                                return next;
+                              });
+                            }}
+                            className="flex-1 min-w-0 bg-white/60 rounded-md px-2 py-1 text-xs font-mono text-black/80"
+                          />
+                        </div>
+                      ))}
+                      <span className="text-[10px] text-black/40">Leave blank to run full duration.</span>
+                    </div>
+                  )}
 
                   <hr className="my-1.5 border-none" />
                   <label className="font-normal mb-1 text-black/80 text-xs">Background</label>

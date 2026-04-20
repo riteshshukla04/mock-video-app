@@ -12,11 +12,17 @@ import {
   VideoSample,
 } from 'mediabunny';
 import { Mockup } from '../constants/mockups';
+import { formatTimer } from '../utils/utils';
 
 export type Background =
   | { type: 'color'; color: string }
   | { type: 'gradient'; from: string; to: string; angle: number }
   | { type: 'image'; file: File };
+
+export type TimerOptions = {
+  enabled: boolean;
+  stopTimes: number[];
+};
 
 type GenerateVideoParams = {
   videoFiles: File[];
@@ -29,6 +35,7 @@ type GenerateVideoParams = {
   verticalOffset: number;
   frameRate: number;
   loopShorter: boolean;
+  timer?: TimerOptions;
 };
 
 interface UseMediabunnyHook {
@@ -175,6 +182,7 @@ const useMediabunny = (): UseMediabunnyHook => {
     canvasHeight,
     frameRate,
     loopShorter,
+    timer,
   }: GenerateVideoParams): Promise<void> => {
     setTranspilingStarted(true);
     setTranspilingFinished(false);
@@ -307,6 +315,23 @@ const useMediabunny = (): UseMediabunnyHook => {
               const sample = samplesByIdx.get(i);
               if (sample) drawVideoFrame(slots[i], sample);
               drawMockupOverlay(slots[i]);
+            }
+
+            if (timer?.enabled) {
+              const fontSize = Math.max(14, Math.round(mockupHeight * 0.05));
+              ctx.save();
+              ctx.font = `600 ${fontSize}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+              ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'top';
+              for (let i = 0; i < count; i++) {
+                const stopTime = timer.stopTimes[i] ?? 0;
+                const effT = stopTime > 0 ? Math.min(t, stopTime) : t;
+                const tx = slots[i].posX + mockupWidth / 2;
+                const ty = slots[i].posY + mockupHeight + fontSize * 0.35;
+                ctx.fillText(formatTimer(effT), tx, ty);
+              }
+              ctx.restore();
             }
 
             return canvas;
